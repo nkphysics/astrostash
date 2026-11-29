@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS local_data_paths (
     UNIQUE (catalog, rowid, location)
 );
 
+CREATE TABLE IF NOT EXISTS catalog_idcols (
+    catalog TEXT PRIMARY KEY,
+    idcol TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_query_response ON query_response_pivot(queryid);
 CREATE INDEX IF NOT EXISTS idx_query_response_id ON query_response_pivot(responseid);
 CREATE INDEX IF NOT EXISTS idx_response_rowid ON response_rowid_pivot(rowid);
