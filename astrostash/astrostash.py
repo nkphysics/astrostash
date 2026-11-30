@@ -442,7 +442,7 @@ class BaseDB(ABC):
         self.sconn.commit()
 
     def _ingest_response_and_links(self, df: pd.DataFrame, qid: int,
-                                   idcol: str) -> None:
+                                   idcol: str) -> int:
         """
         Ingests response info and links between response and rowid's in other
         tables in the database
@@ -454,29 +454,36 @@ class BaseDB(ABC):
         qid: int, query id
 
         idcol: str, name of id column from response table
+
+        Returns
+        -------
+        int, response id
         """
         response_hash = make_result_hash(df)
         rid = self._get_response_id(response_hash)
         if rid is None:
             rid = self.insert_response(response_hash)
             self.insert_query_response_pivot(qid, rid)
-            self.insert_response_rowid_pivot(rid, df[idcol].tolist())
+            self.insert_response_rowid_pivot(
+                rid, df[idcol].astype(str).tolist())
         else:
-            self.insert_query_response_pivot(qid, rid[0])
+            rid = rid[0]
+            self.insert_query_response_pivot(qid, rid)
             existing_rows = pd.read_sql(
                 text("""SELECT rowid FROM response_rowid_pivot
                    WHERE responseid = :rid;"""),
                 self.sconn,
-                params={"rid": rid[0]})
+                params={"rid": rid})
             if not existing_rows.empty:
                 new_rowids = set(df[idcol].astype(str).tolist())
                 stored_rowids = set(existing_rows["rowid"].tolist())
                 missing_rowids = new_rowids - stored_rowids
                 if missing_rowids:
                     self.insert_response_rowid_pivot(
-                        rid[0],
+                        rid,
                         list(missing_rowids)
                     )
+        return rid
 
     def ingest_table(self, table, name, if_exists="append") -> None:
         """
