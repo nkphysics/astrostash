@@ -772,7 +772,7 @@ class BaseDB(ABC):
     def fetch_sync(self, query_func, table_name: str,
                    query_params: dict,
                    refresh_rate: int | None,
-                   idcol: str = "__row",
+                   idcol: str | tuple[str, ...] = "__row",
                    refresh: bool = False,
                    *args, **kwargs) -> pd.DataFrame:
         """
@@ -798,6 +798,7 @@ class BaseDB(ABC):
         """
         query_params.pop("refresh_rate", None)
         query_params.pop("refresh", None)
+        candidates = None if isinstance(idcol, str) else tuple(idcol)
         query_hash = sha256sum(query_params)
         qdf = self.get_query(query_hash)
         qid, refresh = self._get_queryid(qdf, refresh, refresh_rate)
@@ -820,10 +821,38 @@ class BaseDB(ABC):
                 df = query_func(*args,
                                 **query_params,
                                 **kwargs).to_table().to_pandas(index=False)
-            self._ingest_response_and_links(df, qid, idcol)
+            if candidates is None:
+                resolved_idcol = idcol
+            else:
+                stored_idcol = self.get_catalog_idcol(table_name)
+
+                if df.empty:
+                    resolved_idcol = stored_idcol or "__row"
+                elif stored_idcol is not None and stored_idcol in df.columns:
+                    resolved_idcol = stored_idcol
+                else:
+                    resolved_idcol = self._resolve_idcol(
+                        df.columns,
+                        candidates,
+                        data=df
+                    )
+                    if resolved_idcol != "__row":
+                        self.set_catalog_idcol(table_name, resolved_idcol)
+            rid = self._ingest_response_and_links(
+                df, qid, resolved_idcol)
             # Stash the the external response in the database
-            self._stash_table(df, table_name, idcol)
-        return self._get_stashed_rows(table_name, qid, idcol)
+            self._stash_table(df, table_name, resolved_idcol)
+            self._evict_old_responses(qid, rid)
+            return self._get_stashed_rows(
+                table_name, qid, resolved_idcol)
+
+        if candidates is None:
+            return self._get_stashed_rows(table_name, qid, idcol)
+
+        resolved_idcol = self.get_catalog_idcol(table_name) or "__row"
+        if resolved_idcol not in self.get_columns(table_name):
+            resolved_idcol = "__row"
+        return self._get_stashed_rows(table_name, qid, resolved_idcol)
 
     def _query_region_box(self, catalog: str, position, width) -> pd.DataFrame:
         coord = self._normalize_position(position)
