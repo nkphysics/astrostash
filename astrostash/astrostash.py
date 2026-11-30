@@ -284,6 +284,43 @@ class BaseDB(ABC):
             return fallback
         return matches[0] if matches else fallback
 
+    def get_catalog_idcol(self, catalog: str) -> str | None:
+        """
+        Gets the stored id column for a catalog.
+
+        Parameters:
+        catalog: str, catalog name
+
+        Returns:
+        str or None, stored id column name if present
+        """
+        result = self.sconn.execute(
+            text("SELECT idcol FROM catalog_idcols WHERE catalog = :catalog"),
+            {"catalog": catalog}
+        )
+        row = result.fetchone()
+        return row[0] if row is not None else None
+
+    def set_catalog_idcol(self, catalog: str, idcol: str) -> None:
+        """
+        Stores or updates the id column for a catalog.
+
+        Parameters:
+        catalog: str, catalog name
+
+        idcol: str, column name used to key the catalog's cache
+        """
+        stmt = (
+            self._dialect_insert(self.metadata.tables['catalog_idcols'])
+            .values(catalog=catalog, idcol=idcol)
+            .on_conflict_do_update(
+                index_elements=['catalog'],
+                set_={'idcol': idcol}
+            )
+        )
+        self.sconn.execute(stmt)
+        self.sconn.commit()
+
     def insert_query(self, query_hash: str, refresh_rate: int | None) -> int:
         """
         Inserts info related to a query into the queries table
