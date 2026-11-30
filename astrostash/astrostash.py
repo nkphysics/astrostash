@@ -486,6 +486,75 @@ class BaseDB(ABC):
                     )
         return rid
 
+    def _get_responseids_for_query(self, qid: int) -> list[int]:
+        """
+        Gets all response ids linked to a query.
+
+        Parameters:
+        qid: int, query id
+
+        Returns:
+        list of int, response ids linked to the query
+        """
+        result = self.sconn.execute(
+            text("""
+                SELECT responseid
+                FROM query_response_pivot
+                WHERE queryid = :qid
+            """),
+            {"qid": qid}
+        )
+        return [row[0] for row in result]
+
+    def _evict_old_responses(self, qid: int, new_rid: int) -> None:
+        """
+        Removes old response links for a query and deletes responses that are
+        no longer referenced by any query.
+
+        Parameters:
+        qid: int, query id
+
+        new_rid: int, response id to keep
+        """
+        old_rids = [
+            rid for rid in self._get_responseids_for_query(qid)
+            if rid != new_rid
+        ]
+
+        for old_rid in old_rids:
+            self.sconn.execute(
+                text("""
+                    DELETE FROM query_response_pivot
+                    WHERE queryid = :qid AND responseid = :rid
+                """),
+                {"qid": qid, "rid": old_rid}
+            )
+
+            still_referenced = self.sconn.execute(
+                text("""
+                    SELECT EXISTS(
+                        SELECT 1 FROM query_response_pivot
+                        WHERE responseid = :rid
+                    )
+                """),
+                {"rid": old_rid}
+            ).fetchone()[0]
+
+            if not still_referenced:
+                self.sconn.execute(
+                    text("""
+                        DELETE FROM response_rowid_pivot
+                        WHERE responseid = :rid
+                    """),
+                    {"rid": old_rid}
+                )
+                self.sconn.execute(
+                    text("DELETE FROM responses WHERE id = :rid"),
+                    {"rid": old_rid}
+                )
+
+        self.sconn.commit()
+
     def ingest_table(self, table, name, if_exists="append") -> None:
         """
         Ingests the queried response table into the database with the option
