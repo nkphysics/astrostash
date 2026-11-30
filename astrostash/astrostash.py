@@ -235,6 +235,55 @@ class BaseDB(ABC):
             inside ^= cond
         return inside
 
+    @staticmethod
+    def _is_valid_id_series(series) -> bool:
+        """
+        Checks whether a series can be used as a stable row identifier.
+
+        A valid id series has no missing values, no empty or whitespace-only
+        values, and no duplicate values.
+
+        Parameters:
+        series: pd.Series, candidate id column from a response table
+
+        Returns:
+        bool, True if the series is a safe id column
+        """
+        if not series.notna().all():
+            return False
+        if series.astype(str).str.strip().eq("").any():
+            return False
+        return series.is_unique
+
+    def _resolve_idcol(self, columns, candidates, data=None,
+                       fallback="__row") -> str:
+        """
+        Resolves the stable id column for a response table.
+
+        Candidate names are matched exactly and case-sensitively. When data
+        is provided, the first candidate that forms a valid id series is
+        returned; otherwise the fallback is used.
+
+        Parameters:
+        columns: list or pd.Index, column names from the response table
+
+        candidates: sequence of str, candidate id columns in priority order
+
+        data: pd.DataFrame or None, response data used to validate candidates
+
+        fallback: str, column to use when no candidate is valid
+
+        Returns:
+        str, name of the id column to use
+        """
+        matches = [c for c in candidates if c in columns]
+        if data is not None:
+            for col in matches:
+                if self._is_valid_id_series(data[col]):
+                    return col
+            return fallback
+        return matches[0] if matches else fallback
+
     def insert_query(self, query_hash: str, refresh_rate: int | None) -> int:
         """
         Inserts info related to a query into the queries table
