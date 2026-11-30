@@ -2,7 +2,8 @@ import pathlib as pl
 import sqlite3
 from abc import ABC, abstractmethod
 from sqlalchemy import (
-    MetaData, column, create_engine, inspect, or_, select, table, text
+    MetaData, String, cast, column, create_engine, inspect, or_, select,
+    table, text
 )
 import pandas as pd
 import numpy as np
@@ -645,7 +646,7 @@ class BaseDB(ABC):
                 .scalar_subquery())
 
         stmt = (select(cat)
-                .join(rrp, cat.c[idcol] == rrp.c.rowid)
+                .join(rrp, cast(cat.c[idcol], String) == rrp.c.rowid)
                 .where(rrp.c.responseid == subq))
 
         return pd.read_sql(stmt, self.sconn)
