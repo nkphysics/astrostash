@@ -9,6 +9,13 @@ import pathlib as pl
 import time
 
 
+_ID_COL_CANDIDATES = (
+    "obsid",
+    "observation_id",
+    "seq_id",
+)
+
+
 class Heasarc:
     def __init__(self, db_name=None, *,
                  pg_host=None,
@@ -225,6 +232,7 @@ class Heasarc:
                                        catalog,
                                        params,
                                        refresh_rate,
+                                       idcol=_ID_COL_CANDIDATES,
                                        refresh=refresh,
                                        **kwargs)
 
