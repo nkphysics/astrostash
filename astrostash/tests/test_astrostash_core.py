@@ -165,6 +165,92 @@ def test_resolve_idcol_rejects_invalid_ids(setup_sqlite_db):
     ) == "obsid"
 
 
+def test_fetch_sync_idcol_mapping(setup_sqlite_db):
+    sql = setup_sqlite_db[0]
+
+    first = pd.DataFrame({
+        "obsid": ["A", "B"],
+        "__row": ["1", "2"],
+        "value": [10, 20],
+    })
+    second = pd.DataFrame({
+        "obsid": ["A", "B"],
+        "__row": ["10", "11"],
+        "value": [30, 40],
+    })
+
+    mock_func = MagicMock()
+    params = {"catalog": "demo"}
+    # Test that the first response resolves and records the idcol as "obsid"
+    mock_func.return_value = Table.from_pandas(first)
+    sql.fetch_sync(mock_func, "demo", params, None, idcol=("obsid",))
+    assert sql.get_catalog_idcol("demo") == "obsid"
+
+    mock_func.return_value = Table.from_pandas(second)
+    result = sql.fetch_sync(
+        mock_func, "demo", params, None,
+        idcol=("obsid",), refresh=True
+    )
+    # Test the 2nd response from refresh=True still uses the right column
+    stored = pd.read_sql_table("demo", sql.aconn)
+
+    assert len(result) == 2
+    assert len(stored) == 2
+    assert sorted(stored["obsid"]) == ["A", "B"]
+    assert sorted(stored["__row"]) == ["10", "11"]
+    assert sql.get_catalog_idcol("demo") == "obsid"
+    # Tests use of correct column when getting the cached response
+    calls_before = mock_func.call_count
+    cached = sql.fetch_sync(
+        mock_func, "demo", params, None, idcol=("obsid",)
+    )
+    assert mock_func.call_count == calls_before
+    assert sorted(cached["obsid"]) == ["A", "B"]
+    assert sql.get_catalog_idcol("demo") == "obsid"
+
+
+def test_fetch_sync_does_not_persist_row_fallback(setup_sqlite_db):
+    sql = setup_sqlite_db[0]
+
+    empty = pd.DataFrame({
+        "obsid": pd.Series(dtype="object"),
+        "__row": pd.Series(dtype="object"),
+    })
+    non_empty = pd.DataFrame({
+        "obsid": ["A"],
+        "__row": ["1"],
+    })
+    no_id = pd.DataFrame({
+        "ra": [10.0, 20.0],
+        "dec": [1.0, 2.0],
+        "__row": ["1", "2"],
+    })
+
+    mock_func = MagicMock()
+
+    params = {"catalog": "emptycat"}
+    # Test that an empty first response does not record an idcol
+    mock_func.return_value = Table.from_pandas(empty)
+    sql.fetch_sync(mock_func, "emptycat", params, None, idcol=("obsid",))
+    assert sql.get_catalog_idcol("emptycat") is None
+
+    # Test that a later refresh records the usable idcol
+    mock_func.return_value = Table.from_pandas(non_empty)
+    sql.fetch_sync(
+        mock_func, "emptycat", params, None,
+        idcol=("obsid",), refresh=True
+    )
+    assert sql.get_catalog_idcol("emptycat") == "obsid"
+
+    # Test that a response with no usable idcol does not record "__row"
+    mock_func.return_value = Table.from_pandas(no_id)
+    result = sql.fetch_sync(
+        mock_func, "noid", {"catalog": "noid"}, None, idcol=("obsid",)
+    )
+    assert sql.get_catalog_idcol("noid") is None
+    assert sorted(result["__row"]) == ["1", "2"]
+
+
 def test_fetch_sync(setup_sqlite_db):
     sql, db_path = setup_sqlite_db
 
