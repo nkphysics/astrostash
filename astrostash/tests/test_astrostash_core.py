@@ -125,6 +125,46 @@ def test_update_refresh_rate(setup_sqlite_db):
     assert queryid == queryid2
 
 
+def test_resolve_idcol_matches_exact_names(setup_sqlite_db):
+    sql = setup_sqlite_db[0]
+
+    assert sql._resolve_idcol(
+        ["obsid", "ra", "dec"], ("obs_id", "obsid")
+    ) == "obsid"
+    assert sql._resolve_idcol(
+        ["OBSID", "ra", "dec"], ("obsid",)
+    ) == "__row"
+    assert sql._resolve_idcol(
+        ["__row", "ra", "dec"], ("obsid",)
+    ) == "__row"
+
+
+def test_resolve_idcol_rejects_invalid_ids(setup_sqlite_db):
+    sql = setup_sqlite_db[0]
+
+    for col_values in (
+        ["A", "A"],
+        ["A", None],
+        ["A", ""],
+        ["A", "   "],
+    ):
+        df = pd.DataFrame({
+            "obsid": col_values,
+            "__row": ["1", "2"],
+        })
+        assert sql._resolve_idcol(
+            df.columns, ("obsid",), data=df
+        ) == "__row"
+
+    valid = pd.DataFrame({
+        "obsid": ["A", "B"],
+        "__row": ["1", "2"],
+    })
+    assert sql._resolve_idcol(
+        valid.columns, ("obsid",), data=valid
+    ) == "obsid"
+
+
 def test_fetch_sync(setup_sqlite_db):
     sql, db_path = setup_sqlite_db
 
