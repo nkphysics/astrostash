@@ -251,6 +251,61 @@ def test_fetch_sync_does_not_persist_row_fallback(setup_sqlite_db):
     assert sorted(result["__row"]) == ["1", "2"]
 
 
+def test_fetch_sync_upgrades_legacy_cache(setup_sqlite_db):
+    sql = setup_sqlite_db[0]
+
+    # Build a legacy cache where __row and obsid match different rows
+    legacy = pd.DataFrame({
+        "__row": ["1", "2"],
+        "obsid": ["2", "1"],
+        "value": [10, 20],
+    })
+    sql.ingest_table(legacy, "legacy")
+
+    params = {"catalog": "legacy"}
+    qhash = astrostash.sha256sum(params)
+    qid = sql.insert_query(qhash, None)
+    old_rid = sql.insert_response("legacy-response-hash")
+    sql.insert_query_response_pivot(qid, old_rid)
+    sql.insert_response_rowid_pivot(old_rid, ["1"])
+
+    # Test that the legacy cache is read using __row, not obsid
+    mock_func = MagicMock()
+    result = sql.fetch_sync(
+        mock_func, "legacy", params, None, idcol=("obsid",)
+    )
+
+    mock_func.assert_not_called()
+    assert sql.get_catalog_idcol("legacy") is None
+    assert result.iloc[0]["__row"] == "1"
+    assert result.iloc[0]["obsid"] == "2"
+    assert result.iloc[0]["value"] == 10
+
+    # Test that a refresh resolves and records the usable idcol
+    fresh = pd.DataFrame({
+        "obsid": ["A", "B"],
+        "__row": ["3", "4"],
+        "value": [30, 40],
+    })
+    mock_func.return_value = Table.from_pandas(fresh)
+    refreshed = sql.fetch_sync(
+        mock_func, "legacy", params, None,
+        idcol=("obsid",), refresh=True
+    )
+
+    assert sql.get_catalog_idcol("legacy") == "obsid"
+    new_rids = sql._get_responseids_for_query(qid)
+    assert len(new_rids) == 1
+    new_rid = new_rids[0]
+    # Test that the refreshed response pivot uses the new idcol values
+    pivot = pd.read_sql_table("response_rowid_pivot", sql.aconn)
+    rowids = pivot.loc[
+        pivot["responseid"] == new_rid, "rowid"
+    ].tolist()
+    assert sorted(rowids) == ["A", "B"]
+    assert sorted(refreshed["obsid"]) == ["A", "B"]
+
+
 def test_fetch_sync(setup_sqlite_db):
     sql, db_path = setup_sqlite_db
 
