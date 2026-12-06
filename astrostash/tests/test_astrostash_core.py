@@ -306,6 +306,55 @@ def test_fetch_sync_upgrades_legacy_cache(setup_sqlite_db):
     assert sorted(refreshed["obsid"]) == ["A", "B"]
 
 
+def test_fetch_sync_evicts_old_response(setup_sqlite_db):
+    sql = setup_sqlite_db[0]
+
+    old = pd.DataFrame({
+        "obsid": ["A", "B"],
+        "__row": ["1", "2"],
+        "value": [10, 20],
+    })
+    new = pd.DataFrame({
+        "obsid": ["A", "B"],
+        "__row": ["3", "4"],
+        "value": [30, 40],
+    })
+
+    mock_func = MagicMock()
+    params = {"catalog": "demo"}
+    # First response creates the old response and row links
+    mock_func.return_value = Table.from_pandas(old)
+    sql.fetch_sync(mock_func, "demo", params, None, idcol=("obsid",))
+
+    # Capture the old response id before refreshing
+    qid = int(sql.get_query(astrostash.sha256sum(params))["id"].iloc[0])
+    old_rid = sql._get_responseids_for_query(qid)[0]
+
+    # Refresh creates a new response for the same query
+    mock_func.return_value = Table.from_pandas(new)
+    sql.fetch_sync(
+        mock_func, "demo", params, None,
+        idcol=("obsid",), refresh=True
+    )
+
+    # Test that the query now links only to the new response
+    new_rids = sql._get_responseids_for_query(qid)
+    assert len(new_rids) == 1
+    assert new_rids[0] != old_rid
+    assert sql._check_query_response_link(qid, old_rid) == 0
+
+    # Test that the old response and row ids were deleted
+    responses = pd.read_sql_table("responses", sql.aconn)
+    assert old_rid not in responses["id"].tolist()
+
+    pivot = pd.read_sql_table("response_rowid_pivot", sql.aconn)
+    assert old_rid not in pivot["responseid"].tolist()
+
+    # Test that the catalog rows remain after eviction
+    stored = pd.read_sql_table("demo", sql.aconn)
+    assert sorted(stored["obsid"]) == ["A", "B"]
+
+
 def test_fetch_sync(setup_sqlite_db):
     sql, db_path = setup_sqlite_db
 
